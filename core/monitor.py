@@ -121,10 +121,10 @@ def _a(icon: str, event: str, detail: str = "", *, raw: bool = False) -> str:
     return msgfmt.alert_line(icon, event, detail, raw=raw)
 
 
-def _kn(ip: str) -> str:
+async def _kn(ip: str) -> str:
     """Sufijo HTML — antecedente + consejo de memoria (knowledge.db)."""
     try:
-        dec = shomer_api.knowledge_decision(ip)
+        dec = await asyncio.to_thread(shomer_api.knowledge_decision, ip)
     except Exception:
         return ""
     parts: list[str] = []
@@ -537,7 +537,7 @@ async def watch_hunter(bot: Bot) -> None:
 
     while True:
         try:
-            data = shomer_api.get_blocked_ips()
+            data = await asyncio.to_thread(shomer_api.get_blocked_ips)
             if data:
                 current = {item["ip"] for item in data}
 
@@ -628,7 +628,7 @@ async def watch_hunter(bot: Bot) -> None:
                         criticidad, "Hunter",
                         impacto=f"{h['title']} — IP {ip}{recurrencia}. {h['detail']}",
                         accion_automatica=accion,
-                        sugerencia=h.get("action", "") + _kn(ip),
+                        sugerencia=h.get("action", "") + await _kn(ip),
                     )
                     # Contexto IA / fijo: ruido vs amenaza + qué hacer en el hotel
                     try:
@@ -673,7 +673,7 @@ async def watch_devices(bot: Bot) -> None:
             for dev in devices:
                 ip = dev["ip"]
                 nombre = dev.get("name", ip)
-                result = dm.ping_device(ip)
+                result = await asyncio.to_thread(dm.ping_device, ip)
                 nuevo = "online" if result["ok"] else "offline"
 
                 if nuevo == "offline":
@@ -716,13 +716,13 @@ async def watch_devices(bot: Bot) -> None:
 
 # ── 4. Resumen diario 07:00 ──────────────────────────────────────────────────
 
-def _build_server_line() -> str:
+async def _build_server_line() -> str:
     """CPU/RAM/disco/servicios -- compartido entre el reporte de la mañana
     y el de la noche (24 ago), para no repetir la misma lógica dos veces."""
     try:
         from core import repair as _repair
-        metrics = shomer_api.get_server_metrics()
-        disk = shomer_api.get_disk_usage()
+        metrics = await asyncio.to_thread(shomer_api.get_server_metrics)
+        disk = await asyncio.to_thread(shomer_api.get_disk_usage)
         svc = _repair.check_services()
         parts = []
         if metrics and metrics.get("success"):
@@ -739,7 +739,7 @@ def _build_server_line() -> str:
         # en 30 días para decir que no pasaba nada) y esto es lo único que traía
         # y no estaba ya acá, así que baja al resumen diario en vez de perderse.
         try:
-            wan = shomer_api.get_wan_status() or {}
+            wan = await asyncio.to_thread(shomer_api.get_wan_status) or {}
             estado = str(wan.get("status") or wan.get("wan_status") or "").strip()
             if estado:
                 parts.append("WAN ✅" if estado == "ok" else f"⚠️ WAN {estado}")
@@ -796,7 +796,7 @@ async def daily_summary(bot: Bot) -> None:
                 # ("el servidor", "un equipo") -- se arma directo de los datos,
                 # sin pasar por el LLM, para no perder precisión al redactar.
 
-                nodes = shomer_api.get_guardian_nodes() or []
+                nodes = await asyncio.to_thread(shomer_api.get_guardian_nodes) or []
                 if nodes:
                     online_g = sum(1 for n in nodes if n.get("status") == "online")
                     problemas_g = [n for n in nodes if n.get("status") != "online"]
@@ -824,7 +824,7 @@ async def daily_summary(bot: Bot) -> None:
                 # monitor atascado -- el fallo que ya apareció tres veces acá. La
                 # evidencia sale una vez al día, con el número de lecturas.
                 try:
-                    hist = shomer_api.get_wan_hotel_historial(24) or {}
+                    hist = await asyncio.to_thread(shomer_api.get_wan_hotel_historial, 24) or {}
                     n = int(hist.get("lecturas") or 0)
                     if n == 0:
                         secciones.append(
@@ -849,7 +849,7 @@ async def daily_summary(bot: Bot) -> None:
                 except Exception as e:
                     log.debug("resumen internet huespedes: %s", e)
 
-                infra = shomer_api.get_infra_summary()
+                infra = await asyncio.to_thread(shomer_api.get_infra_summary)
                 if infra.get("total"):
                     # Los AP quedan en infra_devices solo como inventario -- ya
                     # los reporta Guardian arriba (watch_infra tampoco los
@@ -873,9 +873,9 @@ async def daily_summary(bot: Bot) -> None:
                         lines_i.append(f"  🖨️ Tóner bajo: {len(infra['low_toner'])} impresora(s)")
                     secciones.append("\n".join(lines_i))
 
-                blocked = shomer_api.get_blocked_ips() or []
-                recientes = shomer_api.get_blocked_recent(24)
-                audit = shomer_api.get_network_audit_summary()
+                blocked = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
+                recientes = await asyncio.to_thread(shomer_api.get_blocked_recent, 24)
+                audit = await asyncio.to_thread(shomer_api.get_network_audit_summary)
                 crit = alto = 0
                 if isinstance(audit, dict) and audit.get("by_severity"):
                     crit = audit["by_severity"].get("critico", 0)
@@ -902,7 +902,7 @@ async def daily_summary(bot: Bot) -> None:
                     lines_h.append(f"  ⚠️ Riesgos pendientes: {crit} crítico(s), {alto} alto(s)")
                 secciones.append("\n".join(lines_h))
 
-                reconciliados = shomer_api.get_mac_reconcile_recent(24)
+                reconciliados = await asyncio.to_thread(shomer_api.get_mac_reconcile_recent, 24)
                 if reconciliados:
                     lines_m = [
                         f"🔄 <b>Cambios de IP por MAC (24h)</b>: {len(reconciliados)} equipo(s)"
@@ -920,8 +920,8 @@ async def daily_summary(bot: Bot) -> None:
 
                 # Pedido Juan Pablo (3 sep 2026): backup local + cuándo se
                 # subió a la nube, y el último inventario hecho por Tracker.
-                backup_devs = shomer_api.get_backup_devices()
-                b2_sync = shomer_api.get_last_b2_sync()
+                backup_devs = await asyncio.to_thread(shomer_api.get_backup_devices)
+                b2_sync = await asyncio.to_thread(shomer_api.get_last_b2_sync)
                 if backup_devs:
                     peor = max(
                         (d for d in backup_devs if d.get("last_status") != "ok"),
@@ -943,7 +943,7 @@ async def daily_summary(bot: Bot) -> None:
                         lines_p.append("  ☁️ Última subida a la nube (B2): sin registro todavía")
                     secciones.append("\n".join(lines_p))
 
-                inv = shomer_api.get_last_inventory_scan()
+                inv = await asyncio.to_thread(shomer_api.get_last_inventory_scan)
                 if inv:
                     dias_inv = _dias_desde(inv.get("created_at"))
                     icon_t = "🟡" if (dias_inv is not None and dias_inv > 35) else "🔵"
@@ -996,8 +996,8 @@ async def daily_summary(bot: Bot) -> None:
                         lines_b.append(f"  {icon_b} {c['entities'][:100]} — {c['root_cause'][:120]}")
                     secciones.append("\n".join(lines_b))
 
-                daily_health = shomer_api.get_daily_health()
-                server_line = _build_server_line().strip()
+                daily_health = await asyncio.to_thread(shomer_api.get_daily_health)
+                server_line = (await _build_server_line()).strip()
                 lines_s = ["🖥️ <b>Servidor Shomer</b>"]
                 if server_line:
                     lines_s.append(f"  {server_line}")
@@ -1049,7 +1049,7 @@ async def evening_summary(bot: Bot) -> None:
         try:
             now = datetime.now()
             if now.hour == 22 and now.minute < 2 and _last_evening_day != now.date().isoformat():
-                server_line = _build_server_line()
+                server_line = await _build_server_line()
                 notas = _leer_y_vaciar_notas_reporte()
                 notas_block = "\n\n" + "\n\n".join(notas) if notas else "\n\nSin novedades desde la mañana."
 
@@ -1198,7 +1198,7 @@ async def watch_resources(bot: Bot) -> None:
 
     while True:
         try:
-            metrics = shomer_api.get_server_metrics()
+            metrics = await asyncio.to_thread(shomer_api.get_server_metrics)
             if metrics and metrics.get("success"):
                 now_m = metrics.get("now", {})
                 cpu  = now_m.get("cpu", 0)
@@ -1284,7 +1284,7 @@ async def watch_backups(bot: Bot) -> None:
         try:
             now = datetime.now()
             devices_cfg = {d["ip"]: d for d in dm.list_devices()}
-            backup_devs = shomer_api.get_backup_devices()
+            backup_devs = await asyncio.to_thread(shomer_api.get_backup_devices)
 
             for dev in backup_devs:
                 if not dev.get("schedule_enabled", True):
@@ -1379,7 +1379,7 @@ async def watch_wan_outage(bot: Bot) -> None:
         try:
             # --- recopilar estado actual ---
             agent_devices = dm.list_devices()
-            nodes_data    = shomer_api.get_guardian_nodes()
+            nodes_data    = await asyncio.to_thread(shomer_api.get_guardian_nodes)
             guardian_nodes = nodes_data if isinstance(nodes_data, list) else []
 
             # Agrupar agente por campo 'group'
@@ -1435,8 +1435,9 @@ async def watch_wan_outage(bot: Bot) -> None:
                 probe = _get_wan_probe()
                 wan_ok = True
                 if probe:
-                    wan_ok = shomer_api.ping_from_firewall(
-                        probe["ip"], probe["user"], probe["password"]
+                    wan_ok = await asyncio.to_thread(
+                        shomer_api.ping_from_firewall,
+                        probe["ip"], probe["user"], probe["password"],
                     )
 
                 es_nueva = not _wan_alert_active
@@ -1502,8 +1503,8 @@ async def watch_wan_outage(bot: Bot) -> None:
 # llenó al 100% el 7 jun 2026 y tumbó shomer-guardian. Corregido 8 jun 2026 — ver CLAUDE.md §AJ.
 _disk_alerted_level: Dict[str, Optional[str]] = {}
 
-def _free_gb_for(mount: str, fallback: float) -> float:
-    disk2 = shomer_api.get_disk_usage()
+async def _free_gb_for(mount: str, fallback: float) -> float:
+    disk2 = await asyncio.to_thread(shomer_api.get_disk_usage)
     if disk2 and disk2.get("ok"):
         for p in disk2.get("partitions", []):
             if p["mount"] == mount:
@@ -1522,7 +1523,7 @@ async def watch_disk(bot: Bot) -> None:
 
     while True:
         try:
-            disk = shomer_api.get_disk_usage()
+            disk = await asyncio.to_thread(shomer_api.get_disk_usage)
             if not disk.get("ok"):
                 await asyncio.sleep(300)
                 continue
@@ -1544,7 +1545,7 @@ async def watch_disk(bot: Bot) -> None:
                     )
                     if not ran:
                         repair.run_safe_cleanup()
-                        free2 = _free_gb_for(mount, free)
+                        free2 = await _free_gb_for(mount, free)
                         warn_rules = [r for r in repair.DISK_CLEANUP_RULES if r["level"] == "warn"]
                         jhint = ""
                         try:
@@ -1578,7 +1579,7 @@ async def watch_disk(bot: Bot) -> None:
                     )
                     if not ran:
                         repair.run_safe_cleanup()
-                        free2 = _free_gb_for(mount, free)
+                        free2 = await _free_gb_for(mount, free)
                         jhint = ""
                         try:
                             from core import journal_context as _jctx
@@ -1695,7 +1696,7 @@ async def watch_pipeline(bot: Bot) -> None:
 
     while True:
         try:
-            data = shomer_api.get_pipeline_health()
+            data = await asyncio.to_thread(shomer_api.get_pipeline_health)
             if data:
                 ok = data.get("overall_ok", True)
 
@@ -2006,7 +2007,7 @@ async def watch_guardian_nodes(bot: Bot) -> None:
 
     while True:
         try:
-            nodes = shomer_api.get_guardian_nodes()
+            nodes = await asyncio.to_thread(shomer_api.get_guardian_nodes)
             if not nodes or not isinstance(nodes, list):
                 await asyncio.sleep(30)
                 continue
@@ -2059,12 +2060,12 @@ async def watch_guardian_nodes(bot: Bot) -> None:
                 if prev is None:
                     _guardian_status[ip] = status
                     _guardian_down_streak[ip] = 1 if status in ("offline", "no-internet") else 0
-                    data = shomer_api.get_node_failures(ip)
+                    data = await asyncio.to_thread(shomer_api.get_node_failures, ip)
                     if data.get("last_reboot"):
                         _guardian_last_reboot[ip] = data["last_reboot"]
                     continue
 
-                data = shomer_api.get_node_failures(ip)
+                data = await asyncio.to_thread(shomer_api.get_node_failures, ip)
                 last_reboot_now = data.get("last_reboot") or 0
                 last_reboot_prev = _guardian_last_reboot.get(ip, 0)
 
@@ -2088,7 +2089,7 @@ async def watch_guardian_nodes(bot: Bot) -> None:
 
                     # Patrón recurrente: 3+ reboots en 24h
                     if len(hoy_reboots) >= 3:
-                        dec = shomer_api.knowledge_decision(ip)
+                        dec = await asyncio.to_thread(shomer_api.knowledge_decision, ip)
                         extra = ""
                         if dec.get("prefer_physical") or dec.get("reboot_resolved_count", 0) >= 2:
                             extra = " — historial sugiere revisión física, no otro reboot"
@@ -2120,7 +2121,7 @@ async def watch_guardian_nodes(bot: Bot) -> None:
                         fails = data.get("failures", 0)
                         boton_label = f"⚡ Reiniciar {nombre}"
                         try:
-                            hist = shomer_api.get_knowledge(ip=ip, limit=1)
+                            hist = await asyncio.to_thread(shomer_api.get_knowledge, ip=ip, limit=1)
                             if hist and "reinici" in (hist[0].get("action") or "").lower():
                                 boton_label = f"⚡ Reiniciar {nombre} (resolvió antes)"
                         except Exception as e:
@@ -2175,7 +2176,7 @@ async def watch_guardian_nodes(bot: Bot) -> None:
                                     impacto=f"{nombre} {motivo} — usuarios sin servicio en ese equipo",
                                     accion_automatica=accion_g,
                                     sugerencia="Revisar cableado/alimentación física",
-                                ) + _kn(ip),
+                                ) + await _kn(ip),
                             ]
 
                             _sev = "critical" if status == "offline" else "warn"
@@ -2277,7 +2278,7 @@ async def preventive_reboot(bot: Bot) -> None:
                 for dev in devices:
                     if dev.get("no_reboot"):
                         continue
-                    info = dm.get_info(dev["ip"])
+                    info = await asyncio.to_thread(dm.get_info, dev["ip"])
                     if not info.get("ok"):
                         continue
                     uptime_str = info.get("data", {}).get("uptime", "")
@@ -2289,7 +2290,7 @@ async def preventive_reboot(bot: Bot) -> None:
                         except Exception:
                             pass
                     if dias >= 30:
-                        result = dm.reboot_device(dev["ip"])
+                        result = await asyncio.to_thread(dm.reboot_device, dev["ip"])
                         ok_r = result.get("ok")
                         if ok_r:
                             log.info(
@@ -2367,7 +2368,7 @@ async def watch_protector_retry(bot: Bot) -> None:
 
     while True:
         try:
-            backup_devs = shomer_api.get_backup_devices()
+            backup_devs = await asyncio.to_thread(shomer_api.get_backup_devices)
             for dev in backup_devs:
                 nombre = dev["name"]
                 ip     = dev.get("ip", "?")
@@ -2476,7 +2477,7 @@ async def watch_hunter_verify(bot: Bot) -> None:
 
     while True:
         try:
-            blocked_data = shomer_api.get_blocked_ips() or []
+            blocked_data = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
             current_blocked = {item["ip"] for item in blocked_data}
 
             # Primera lectura real (dentro del loop, no antes -- si falla se
@@ -2522,7 +2523,7 @@ async def watch_hunter_verify(bot: Bot) -> None:
                     pass
 
                 # Memoria: si el técnico guardó "falso positivo", orientar decisión
-                dec = shomer_api.knowledge_decision(ip)
+                dec = await asyncio.to_thread(shomer_api.knowledge_decision, ip)
                 if dec.get("likely_false_positive"):
                     await _send_critical(
                         bot,
@@ -2556,7 +2557,7 @@ async def watch_hunter_verify(bot: Bot) -> None:
                 if now_ts < verify_at:
                     continue
                 del _hunter_blocked_verify[ip]
-                current = shomer_api.get_blocked_ips() or []
+                current = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
                 still_blocked = any(x["ip"] == ip for x in current)
                 if not still_blocked:
                     await _send_critical(
@@ -2647,7 +2648,7 @@ async def watch_internet_hotel(bot: Bot) -> None:
     await asyncio.sleep(90)
     while True:
         try:
-            estado = shomer_api.get_wan_hotel()
+            estado = await asyncio.to_thread(shomer_api.get_wan_hotel)
             problemas = estado.get("problemas") or []
             if problemas and not _internet_hotel_alertado:
                 _internet_hotel_alertado = True
@@ -2742,7 +2743,7 @@ async def watch_connectivity(bot: Bot) -> None:
     while True:
         try:
             import subprocess
-            ifaces = shomer_api.get_interfaces()
+            ifaces = await asyncio.to_thread(shomer_api.get_interfaces)
 
             for iface in ifaces:
                 name  = iface["name"]
@@ -2781,7 +2782,7 @@ async def watch_connectivity(bot: Bot) -> None:
                 _iface_state_prev[name] = state
 
             # Verificar WAN del servidor mismo (ping 8.8.8.8)
-            wan = shomer_api.get_wan_status()
+            wan = await asyncio.to_thread(shomer_api.get_wan_status)
             global _server_wan_alert
             wan_ok = (wan or {}).get("internet", True)
             if not wan_ok and not _server_wan_alert:
@@ -2997,7 +2998,7 @@ async def watch_mikrotik_security(bot: Bot) -> None:
 
     while True:
         try:
-            data = shomer_api.get_firewall_security_log()
+            data = await asyncio.to_thread(shomer_api.get_firewall_security_log)
             if not data.get("ok"):
                 _tick("watch_mikrotik_security", error=data.get("error", "firewall no configurado o sin credenciales"))
                 await asyncio.sleep(POLL)
@@ -3065,7 +3066,7 @@ async def auto_unblock(bot: Bot) -> None:
 
     while True:
         try:
-            blocked = shomer_api.get_blocked_ips() or []
+            blocked = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
             now = datetime.now(timezone.utc)
             for item in blocked:
                 ip = item.get("ip")
@@ -3076,7 +3077,7 @@ async def auto_unblock(bot: Bot) -> None:
                     blocked_at = datetime.fromisoformat(blocked_at_str.replace("Z", "+00:00"))
                     horas = (now - blocked_at).total_seconds() / 3600
                     if horas >= _AUTO_UNBLOCK_HOURS:
-                        ok, msg = shomer_api.unblock_ip(ip)
+                        ok, msg = await asyncio.to_thread(shomer_api.unblock_ip, ip)
                         if ok:
                             await _send(
                                 bot,
@@ -3302,7 +3303,7 @@ async def _process_pulse_ewma_events(bot: Bot, poll_ctx: dict) -> bool:
     async def _ack(evs):
         for ev in evs:
             try:
-                shomer_api.pulse_alert_ack(ev.get("ip") or "")
+                await asyncio.to_thread(shomer_api.pulse_alert_ack, ev.get("ip") or "")
             except Exception as e:
                 log.debug("pulse_alert_ack %s: %s", ev.get("ip"), e)
 
@@ -3367,7 +3368,7 @@ async def watch_infra(bot: Bot) -> None:
     while True:
         eq_alert = pr_alert = svc_alert = snmp_alert = flap_alert = pulse_alert = False
         try:
-            snap = shomer_api.get_infra_snapshot()
+            snap = await asyncio.to_thread(shomer_api.get_infra_snapshot)
             devices = snap.get("devices") or []
             from core import pulse_correlate as _pulse
             poll_ctx = snap.get("poll_context") or {}
@@ -3499,7 +3500,7 @@ async def watch_infra(bot: Bot) -> None:
                                 impacto=f"Impresora {name} no responde — sin imprimir",
                                 accion_automatica="Ninguna — Inframonitor solo monitorea, no reinicia equipos de terceros",
                                 sugerencia="Verificar alimentación/cable físicamente",
-                            ) + _kn(ip)
+                            ) + await _kn(ip)
                         else:
                             _infra_silent_offline.discard(ip)
                             ubic = f" — {loc}" if loc else ""
@@ -3508,7 +3509,7 @@ async def watch_infra(bot: Bot) -> None:
                                 impacto=f"Equipo {name}{ubic} no responde",
                                 accion_automatica="Ninguna — Inframonitor solo monitorea, no reinicia equipos de terceros",
                                 sugerencia="Verificar alimentación/cable físicamente",
-                            ) + _kn(ip)
+                            ) + await _kn(ip)
 
                         if _pulse.blip_recent(poll_ctx, last_blip):
                             if _pulse.should_inform_blip(now_ts):
@@ -3967,7 +3968,7 @@ async def watch_active_threats(bot: Bot) -> None:
     global _active_threats_known_ips
     await asyncio.sleep(260)
     try:
-        seed = shomer_api.get_blocked_ips() or []
+        seed = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
         _active_threats_known_ips = {item["ip"] for item in seed if item.get("ip")}
         if _active_threats_known_ips:
             log.info(
@@ -3978,7 +3979,7 @@ async def watch_active_threats(bot: Bot) -> None:
         pass
     while True:
         try:
-            blocked = shomer_api.get_blocked_ips() or []
+            blocked = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
             _active_threats_known_ips = {item["ip"] for item in blocked if item.get("ip")}
             _tick("watch_active_threats")
         except Exception as e:
@@ -4001,7 +4002,7 @@ async def watch_hunter_noise_cleanup(bot: Bot) -> None:
     while True:
         try:
             from core import shomer_api
-            cerrados = shomer_api.close_stale_noise_incidents(days=14)
+            cerrados = await asyncio.to_thread(shomer_api.close_stale_noise_incidents, days=14)
             if cerrados:
                 muestra = "\n".join(
                     f"  • {_html.escape(c['ip'])} — {_html.escape(c['alert_signature'][:60])}"
@@ -4043,7 +4044,7 @@ async def watch_network_audit(bot: Bot) -> None:
     while True:
         try:
             from core import shomer_api
-            summary = shomer_api.get_network_audit_summary()
+            summary = await asyncio.to_thread(shomer_api.get_network_audit_summary)
             if not isinstance(summary, dict):
                 _tick("watch_network_audit")
                 await asyncio.sleep(_CHECK_INTERVAL)
@@ -4168,7 +4169,7 @@ async def watch_port_errors(bot: Bot) -> None:
             continue
 
         try:
-            switches = shomer_api.get_switch_port_errors()
+            switches = await asyncio.to_thread(shomer_api.get_switch_port_errors)
             if not switches:
                 _tick("watch_port_errors")
                 continue
