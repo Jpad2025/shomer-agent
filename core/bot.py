@@ -460,7 +460,7 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cb_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
     if not level:
         return
     accion = query.data.split(":", 1)[1]
@@ -1525,7 +1525,9 @@ async def cmd_reiniciar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cb_reboot(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
+    if not level:
+        return
 
     if query.data == "reboot_cancel":
         await query.edit_message_text("Entendido — no se reinició nada.")
@@ -1600,6 +1602,8 @@ async def cb_save_knowledge(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Callback: guarda solución rápida o abre flujo para nota custom (save_know:TIPO:IP)."""
     query = update.callback_query
     await _safe_answer(query)
+    if not await _guard(update):
+        return
     parts = query.data.split(":", 2)
     if len(parts) < 3:
         return
@@ -1664,6 +1668,8 @@ async def cb_save_task_feedback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Feedback post-TASK automática — save_task:TIPO:TASK-ID."""
     query = update.callback_query
     await _safe_answer(query)
+    if not await _guard(update):
+        return
     parts = query.data.split(":", 2)
     if len(parts) < 3:
         return
@@ -1716,7 +1722,7 @@ async def cb_save_task_feedback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cmd_aprobar_task(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Developer — promueve TASK-* a approved en este sitio."""
     dev_id = os.environ.get("AGENT_DEVELOPER_ID", "").strip()
-    if dev_id and str(update.effective_user.id) != dev_id:
+    if not dev_id or str(update.effective_user.id) != dev_id:
         await update.message.reply_text("⛔ Solo developer USB.")
         return
     args = ctx.args or []
@@ -2258,7 +2264,7 @@ async def cmd_seguro(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cb_seguro(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
     if not level:
         return
     on = query.data.split(":")[1] == "on"
@@ -2319,7 +2325,9 @@ def _callback_ip(data: str, action: str) -> str | None:
 async def cb_unblock(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
+    if not level:
+        return
 
     if query.data == "unblock_cancel":
         await query.edit_message_text("Entendido — la IP sigue bloqueada.")
@@ -2365,7 +2373,9 @@ async def cb_unblock(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cb_block(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
+    if not level:
+        return
 
     if query.data == "block_cancel":
         await query.edit_message_text("Entendido — no se bloqueó nada.")
@@ -2783,7 +2793,7 @@ async def cmd_usuario(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cb_usuario(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
     if not level:
         return
     _, os_key = query.data.split(":", 1)
@@ -2932,7 +2942,7 @@ async def cb_mantenimiento(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cb_salud(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
     if not level:
         return
     action = query.data.split(":", 1)[1]
@@ -2947,7 +2957,7 @@ async def cb_salud(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cb_diag_fix(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await _safe_answer(query, "⏳ Reparando…")
-    level = acc.get_level(update)
+    level = await _guard(update)
     if not level:
         return
     ip = query.data.split(":", 1)[1]
@@ -2961,7 +2971,7 @@ async def cb_ver_ip(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     botones de la lista -- así puede revisar varios equipos seguidos."""
     query = update.callback_query
     await _safe_answer(query)
-    level = acc.get_level(update)
+    level = await _guard(update)
     if not level:
         return
     ip = query.data.split(":", 1)[1]
