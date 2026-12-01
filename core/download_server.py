@@ -52,14 +52,30 @@ class _Handler(BaseHTTPRequestHandler):
             self._410()
             return
 
-        filepath = dirpath / filename
+        # 1 dic 2026 (auditoría de código, hallazgo crítico): "filename" venía
+        # del path de la URL sin sanear -- un "../" permitía salir de
+        # dirpath y llegar a cualquier archivo legible por el proceso (la
+        # llave SSH de repair.py, devices.json, backups completos). Se
+        # descarta cualquier componente de ruta del nombre (solo el nombre
+        # de archivo plano, igual a como register_file() siempre lo guarda)
+        # y se verifica que el resultado siga dentro de dirpath.
+        safe_name = Path(filename).name
+        if not safe_name or safe_name in (".", ".."):
+            self._404()
+            return
+        filepath = (dirpath / safe_name).resolve()
+        try:
+            filepath.relative_to(dirpath.resolve())
+        except ValueError:
+            self._404()
+            return
         if not filepath.exists():
             self._404()
             return
 
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
         self.send_header("Content-Length", str(filepath.stat().st_size))
         self.end_headers()
         with open(filepath, "rb") as f:
@@ -107,6 +123,15 @@ def start():
         return
     _started = True
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 1 dic 2026 (auditoría de código): el registro de expiración vive solo
+    # en memoria -- si el contenedor se reinicia, cualquier carpeta que
+    # hubiera quedado en disco no está en _registry y nunca se purga.
+    # Se barre todo lo que ya exista en disco al arrancar, de una.
+    for child in DOWNLOADS_DIR.iterdir() if DOWNLOADS_DIR.exists() else []:
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+            log.debug("Carpeta de descarga huérfana (reinicio) eliminada: %s", child.name)
 
     server = HTTPServer(("", DOWNLOAD_PORT), _Handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="dl-server").start()
