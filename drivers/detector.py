@@ -11,6 +11,7 @@ from .tplink_eap import TpLinkEapDriver
 from .cisco import CiscoDriver
 from .ubiquiti import UbiquitiDriver
 from .aruba import ArubaDriver
+from .ssh_helper import ssh_run
 
 
 def _get_ssh_banner(ip: str, port: int = 22, timeout: int = 5) -> str:

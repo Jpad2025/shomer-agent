@@ -55,7 +55,12 @@ class LinuxGenericDriver(DeviceDriver):
     def test_connection(self) -> DeviceResult:
         ok, out = ssh_run(self.ip, self.user, self.password,
                           "echo ok", self.port, self.timeout)
-        return DeviceResult(ok=ok, message=out)
+        # 1 dic 2026 (auditoría de código): antes bastaba con que SSH
+        # terminara en código 0 -- cualquier firmware que acepte el login
+        # y termine la sesión sin error (común en equipos "silenciosos" no
+        # contemplados) pasaba como Linux válido sin que el comando
+        # realmente se hubiera ejecutado. Ahora se exige ver el eco real.
+        return DeviceResult(ok=ok and "ok" in (out or "").lower(), message=out)
 
     def get_security_log(self) -> DeviceResult:
         """Log de drops del firewall Linux/OpenWrt + conteo de conexiones."""
