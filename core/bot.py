@@ -280,7 +280,7 @@ async def _typing_q(query, ctx) -> None:
 
 # ── /ayuda ────────────────────────────────────────────────────────────────────
 
-def _ayuda_text() -> str:
+def _ayuda_monitores_text() -> str:
     monitor_lines = []
     for group_title, names in MONITOR_GROUPS:
         monitor_lines.append(f"<b>{group_title}</b>")
@@ -288,6 +288,15 @@ def _ayuda_text() -> str:
             monitor_lines.append(f"  • {fmt.e(MONITOR_LABELS.get(n, n))}")
         monitor_lines.append("")
 
+    return (
+        f"<b>📡 Monitores automáticos</b> (alertan solos — /monitores o /salud monitores)\n"
+        + "\n".join(monitor_lines)
+        + f"<i>Los monitores Infra avisan: equipo caído, tóner bajo, TCP caído, puerto SNMP DOWN, "
+        f"flapping de cable/PoE.</i>\n"
+    )
+
+
+def _ayuda_text() -> str:
     return (
         f"{fmt.SEP_WIDE}\n"
         f"<b>Shomer Sentinel — Comandos</b>\n"
@@ -357,10 +366,7 @@ def _ayuda_text() -> str:
         f"/agregar &lt;ip&gt; &lt;nombre&gt; [vendor] — equipo extra en el agente\n"
         f"/eliminar &lt;ip&gt; — quitar equipo del agente\n\n"
 
-        f"<b>📡 Monitores automáticos</b> (alertan solos — /monitores o /salud monitores)\n"
-        + "\n".join(monitor_lines)
-        + f"<i>Los monitores Infra avisan: equipo caído, tóner bajo, TCP caído, puerto SNMP DOWN, "
-        f"flapping de cable/PoE.</i>\n"
+        f"<i>Catálogo completo de monitores automáticos en el próximo mensaje.</i>\n"
     )
 
 
@@ -417,7 +423,10 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cmd_ayuda(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await _guard(update):
         return
-    await update.message.reply_text(_ayuda_text(), parse_mode=PM, reply_markup=_MAIN_KEYBOARD)
+    await update.message.reply_text(_ayuda_text(), parse_mode=PM)
+    await update.message.reply_text(
+        _ayuda_monitores_text(), parse_mode=PM, reply_markup=_MAIN_KEYBOARD
+    )
 
 
 async def cmd_consultas(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
