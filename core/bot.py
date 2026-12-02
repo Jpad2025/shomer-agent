@@ -510,7 +510,7 @@ async def _equipos_impl(message, ctx, level: str):
         "no-internet": "Sin internet",
         "unknown":     "Desconocido",
     }
-    nodes = shomer_api.get_guardian_nodes()
+    nodes = await asyncio.to_thread(shomer_api.get_guardian_nodes)
     problema_btns = []
     if nodes:
         lines = []
@@ -553,7 +553,12 @@ async def _equipos_impl(message, ctx, level: str):
     if problema_btns:
         filas = [problema_btns[i:i + 2] for i in range(0, len(problema_btns), 2)]
         markup = InlineKeyboardMarkup(filas)
-    await message.reply_text(texto, parse_mode=PM, reply_markup=markup)
+    partes = fmt.split_for_telegram(texto)
+    for i, parte in enumerate(partes):
+        await message.reply_text(
+            parte, parse_mode=PM,
+            reply_markup=markup if i == len(partes) - 1 else None,
+        )
 
 
 async def cmd_equipos(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -660,7 +665,13 @@ async def _infra_list_impl(message, ctx) -> None:
     if problema_btns:
         filas = [problema_btns[i:i + 2] for i in range(0, len(problema_btns), 2)]
         markup = InlineKeyboardMarkup(filas)
-    await message.reply_text(header + "\n\n" + "\n".join(lines), parse_mode=PM, reply_markup=markup)
+    texto = header + "\n\n" + "\n".join(lines)
+    partes = fmt.split_for_telegram(texto)
+    for i, parte in enumerate(partes):
+        await message.reply_text(
+            parte, parse_mode=PM,
+            reply_markup=markup if i == len(partes) - 1 else None,
+        )
 
 
 async def _infra_detail_impl(message, ctx, ip: str) -> None:
@@ -869,7 +880,7 @@ async def cmd_criticidad(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     tipo_anterior = dev.get("device_type", "generic")
-    ok, resp = shomer_api.edit_infra_device(dev["id"], device_type=tipo_nuevo)
+    ok, resp = await asyncio.to_thread(shomer_api.edit_infra_device, dev["id"], device_type=tipo_nuevo)
     if ok:
         changelog.log_change(
             update.effective_user.id, level, "edit_device_type", ip,
@@ -1009,7 +1020,7 @@ async def _salud_impl(message, ctx, level: str):
         pass
 
     # Recursos servidor
-    metrics = shomer_api.get_server_metrics()
+    metrics = await asyncio.to_thread(shomer_api.get_server_metrics)
     if metrics and metrics.get("success"):
         now_m = metrics["now"]
         cpu   = round(now_m.get("cpu", 0), 1)
@@ -1055,7 +1066,7 @@ async def _salud_impl(message, ctx, level: str):
             pass
 
     # Disco
-    disk = shomer_api.get_disk_usage()
+    disk = await asyncio.to_thread(shomer_api.get_disk_usage)
     if disk.get("ok") and disk.get("partitions"):
         d_lines = []
         for p in disk["partitions"]:
@@ -1068,7 +1079,7 @@ async def _salud_impl(message, ctx, level: str):
         parts.append(fmt.section("💾", "Disco", d_lines))
 
     # Guardian
-    nodes = shomer_api.get_guardian_nodes()
+    nodes = await asyncio.to_thread(shomer_api.get_guardian_nodes)
     if nodes:
         online = sum(1 for n in nodes if n.get("status") == "online")
         g_icon = "✅" if online == len(nodes) else ("⚠️" if online > 0 else "🔴")
@@ -1097,7 +1108,7 @@ async def _salud_impl(message, ctx, level: str):
     parts.append(fmt.section("🤖", "Bot / IA", bot_lines))
 
     # Infraestructura (panel /infra)
-    infra = shomer_api.get_infra_summary()
+    infra = await asyncio.to_thread(shomer_api.get_infra_summary)
     if infra.get("total"):
         i_lines = [
             f"  {'✅' if not infra.get('offline') else '⚠️'} "
@@ -1124,8 +1135,8 @@ async def _salud_impl(message, ctx, level: str):
         parts.append(fmt.section("🏗️", "Infraestructura", i_lines))
 
     # Hunter
-    pipeline = shomer_api.get_pipeline_health()
-    blocked  = shomer_api.get_blocked_ips()
+    pipeline = await asyncio.to_thread(shomer_api.get_pipeline_health)
+    blocked  = await asyncio.to_thread(shomer_api.get_blocked_ips)
     h_lines  = []
     if pipeline:
         ok_p = pipeline.get("overall_ok", False)
@@ -1142,7 +1153,7 @@ async def _salud_impl(message, ctx, level: str):
         parts.append(fmt.section("🛡️", "Hunter", h_lines))
 
     # Internet (WAN)
-    wan = shomer_api.get_wan_status()
+    wan = await asyncio.to_thread(shomer_api.get_wan_status)
     if wan and wan.get("success") is not False:
         st = wan.get("status", "unknown")
         if st == "online":
@@ -1156,7 +1167,7 @@ async def _salud_impl(message, ctx, level: str):
         parts.append(fmt.section("🌐", "Conexión a internet", [f"  {wan_txt}"]))
 
     # Red (NICs)
-    ifaces = shomer_api.get_interfaces()
+    ifaces = await asyncio.to_thread(shomer_api.get_interfaces)
     if ifaces:
         i_lines = []
         for iface in ifaces:
@@ -1167,7 +1178,8 @@ async def _salud_impl(message, ctx, level: str):
 
     header = f"{fmt.SEP_WIDE}\n🏥 <b>SALUD — {fmt.e(SITE_NAME)}</b>\n{fmt.SEP_WIDE}"
     texto  = header + "\n\n" + f"\n\n{fmt.SEP}\n\n".join(parts)
-    await message.reply_text(texto, parse_mode=PM)
+    for parte in fmt.split_for_telegram(texto):
+        await message.reply_text(parte, parse_mode=PM)
 
 
 async def _monitores_impl(message, level: str):
@@ -1196,9 +1208,8 @@ async def _monitores_impl(message, level: str):
     for group_title, names in MONITOR_GROUPS:
         sections.append(fmt.section("", group_title, [_line_for(n) for n in names]))
 
-    await message.reply_text(
-        fmt.card("📡", "Monitores automáticos", sections), parse_mode=PM,
-    )
+    for parte in fmt.split_for_telegram(fmt.card("📡", "Monitores automáticos", sections)):
+        await message.reply_text(parte, parse_mode=PM)
 
 
 async def _resumen_impl(message, level: str):
@@ -1218,16 +1229,27 @@ async def _resumen_impl(message, level: str):
         ctx_data,
     )
     ia_footer = "\n".join(_llm.status_lines())
-    await message.reply_text(
-        fmt.card("📊", "Reporte del Día — Shomer Sentinel", [
-            f"📅 {fecha} · 🕐 {hora}",
-            "",
-            resumen,
-            "",
-            ia_footer,
-        ]),
-        parse_mode=PM,
-    )
+    # 2 dic 2026 (auditoría de código): "resumen" es texto generado por el
+    # LLM, insertado sin fmt.e() dentro de un mensaje parse_mode=HTML -- si
+    # la respuesta contiene "<", ">" o "&" (plausible: "CPU < 50%"),
+    # Telegram rechaza el mensaje con "can't parse entities" y el técnico
+    # no ve nada, sin aviso de error visible.
+    try:
+        await message.reply_text(
+            fmt.card("📊", "Reporte del Día — Shomer Sentinel", [
+                f"📅 {fecha} · 🕐 {hora}",
+                "",
+                fmt.e(resumen),
+                "",
+                ia_footer,
+            ]),
+            parse_mode=PM,
+        )
+    except Exception as e:
+        log.warning("_resumen_impl: fallo enviando reporte: %s", e)
+        await message.reply_text(
+            f"📊 Reporte del Día — {fecha} {hora}\n\n{resumen}\n\n{ia_footer}",
+        )
 
 
 async def cmd_salud(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -1331,11 +1353,11 @@ def _try_remediate_ip(ip: str) -> tuple[bool, list[str], str | None]:
 async def _diag_impl(message, ctx, level: str, ip: str, *, remediate: bool = False):
     await ctx.bot.send_chat_action(chat_id=message.chat_id, action=ChatAction.TYPING)
     lines = []
-    ping = dm.ping_device(ip)
+    ping = await asyncio.to_thread(dm.ping_device, ip)
     icon = "✅" if ping["ok"] else "🔴"
     lines.append(f"  {icon} <b>Ping:</b> {fmt.e(ping['message'])}")
 
-    nodes = shomer_api.get_guardian_nodes()
+    nodes = await asyncio.to_thread(shomer_api.get_guardian_nodes)
     node = next(
         (n for n in (nodes or []) if n.get("ip") == ip or n.get("ip_address") == ip), None,
     )
@@ -1376,10 +1398,10 @@ async def _diag_impl(message, ctx, level: str, ip: str, *, remediate: bool = Fal
 
     snmp_community = (node or {}).get("snmp_community", "shomer2026") or "shomer2026"
     if ping["ok"]:
-        uptime = shomer_api.get_snmp_uptime(ip, snmp_community)
+        uptime = await asyncio.to_thread(shomer_api.get_snmp_uptime, ip, snmp_community)
         if uptime:
             lines.append(f"  ⏱️ <b>Uptime:</b> <code>{fmt.e(uptime)}</code>")
-        info = dm.get_info(ip)
+        info = await asyncio.to_thread(dm.get_info, ip)
         if info.get("ok"):
             vendor = info["data"].get("vendor", "?")
             raw = (info["data"].get("raw") or "")[:200]
@@ -1909,7 +1931,13 @@ async def cmd_cerebro(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             )
             return
         for c in conclusiones:
-            await update.message.reply_text(brain.format_telegram(c), parse_mode=PM)
+            try:
+                await update.message.reply_text(brain.format_telegram(c), parse_mode=PM)
+            except Exception as e:
+                # 2 dic 2026 (auditoría de código): sin esto, un solo
+                # conclusion con problema de formato abortaba el envío de
+                # TODAS las conclusiones restantes del ciclo, no solo esa.
+                log.warning("cmd_cerebro: fallo enviando conclusión #%s: %s", c.get("id"), e)
         return
 
     recientes = brain.list_recent(limit=8)
@@ -2013,7 +2041,7 @@ async def cmd_clientes(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"⏳ Consultando clientes en <code>{fmt.e(ip)}</code>...", parse_mode=PM
     )
-    result = dm.get_clients(ip)
+    result = await asyncio.to_thread(dm.get_clients, ip)
     if result["ok"]:
         clients = result["data"].get("clients", [])
         count   = result["data"].get("count", len(clients))
@@ -2085,7 +2113,7 @@ async def cmd_agregar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ]),
         parse_mode=PM,
     )
-    result = dm.ping_device(ip)
+    result = await asyncio.to_thread(dm.ping_device, ip)
     if result["ok"]:
         await update.message.reply_text(
             f"✅ <b>{fmt.e(name)}</b> está en línea y accesible.", parse_mode=PM
@@ -2148,7 +2176,7 @@ async def cmd_desbloquear(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"⏳ Liberando la IP <code>{fmt.e(ip)}</code>...", parse_mode=PM
     )
-    ok, msg = shomer_api.unblock_ip(ip)
+    ok, msg = await asyncio.to_thread(shomer_api.unblock_ip, ip)
     if ok:
         changelog.log_change(
             update.effective_user.id, level, "unblock", ip,
@@ -2348,7 +2376,7 @@ async def cb_unblock(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await query.edit_message_text(
         f"⏳ Liberando <code>{fmt.e(ip)}</code>...", parse_mode=PM
     )
-    ok, _msg = shomer_api.unblock_ip(ip)
+    ok, _msg = await asyncio.to_thread(shomer_api.unblock_ip, ip)
     if ok:
         changelog.log_change(
             query.from_user.id, level, "unblock", ip,
@@ -2396,7 +2424,7 @@ async def cb_block(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await query.edit_message_text(
         f"⏳ Aplicando bloqueo a <code>{fmt.e(ip)}</code>...", parse_mode=PM
     )
-    ok, msg = shomer_api.block_ip(ip)
+    ok, msg = await asyncio.to_thread(shomer_api.block_ip, ip)
     if ok:
         changelog.log_change(
             query.from_user.id, level, "block", ip,
@@ -3353,7 +3381,20 @@ async def msg_natural(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     _memory.add_message(user_id, "assistant", respuesta, level)
     # Groq genera Markdown — enviarlo con parse_mode Markdown
-    await update.message.reply_text(respuesta[:4096], parse_mode="Markdown")
+    # 2 dic 2026 (auditoría de código): sin try/except acá -- si el LLM
+    # devuelve Markdown mal balanceado (asterisco o guion bajo sin cerrar,
+    # común en español al mencionar rutas como /etc/log_file o usar "*"
+    # como viñeta), Telegram rechaza el envío y el técnico no recibe
+    # absolutamente nada en el canal de interacción más usado del bot --
+    # ni respuesta ni error, solo silencio.
+    try:
+        await update.message.reply_text(respuesta[:4096], parse_mode="Markdown")
+    except Exception as e:
+        log.warning("msg_natural: fallo con Markdown, reintentando sin formato: %s", e)
+        try:
+            await update.message.reply_text(respuesta[:4096])
+        except Exception as e2:
+            log.warning("msg_natural: fallo también sin formato: %s", e2)
 
 
 # ── Arranque ──────────────────────────────────────────────────────────────────

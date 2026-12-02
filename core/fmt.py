@@ -21,6 +21,33 @@ STATUS_ICON: dict[str, str] = {
 }
 
 
+def split_for_telegram(text: str, limit: int = 4000) -> list[str]:
+    """Parte un texto HTML en trozos que no superen el límite de Telegram
+    (4096 chars), cortando siempre en un salto de línea -- nunca a mitad de
+    una etiqueta HTML como un corte fijo por caracteres sí puede hacer.
+
+    2 dic 2026 (auditoría de código): /ayuda, /salud, /equipos e /infra
+    construían texto sin ningún límite -- con pocos equipos (Ópera) nunca
+    se nota, pero en un hotel con más equipos puede superar 4096 y
+    Telegram rechaza el mensaje completo sin aviso visible.
+    """
+    if len(text) <= limit:
+        return [text]
+    chunks: list[str] = []
+    lines = text.split("\n")
+    actual = ""
+    for line in lines:
+        candidato = f"{actual}\n{line}" if actual else line
+        if len(candidato) > limit and actual:
+            chunks.append(actual)
+            actual = line
+        else:
+            actual = candidato
+    if actual:
+        chunks.append(actual)
+    return chunks
+
+
 def e(text) -> str:
     """Escapa caracteres HTML en contenido dinámico."""
     return _esc(str(text))

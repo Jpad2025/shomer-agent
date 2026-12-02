@@ -979,14 +979,19 @@ def _sistemas_en_lenguaje_natural(sources: str) -> str:
 
 
 def format_telegram(c: dict) -> str:
+    # 2 dic 2026 (auditoría de código): entities/root_cause/recommendation
+    # vienen del LLM, insertados sin escapar dentro de un mensaje HTML -- si
+    # la respuesta contiene "<", ">" o "&" (plausible en texto técnico:
+    # "CPU < 50%"), Telegram rechaza el mensaje y el técnico no ve nada.
+    from core import fmt as _fmt
     icon = {"alta": "🔴", "media": "🟡", "baja": "🟢"}.get(c["urgency"], "🧠")
     n = int(c.get("evidence_count") or 0)
     lines = [
         f"🧠 <b>Cerebro Shomer</b> {icon} — mismo problema en varios equipos",
-        f"<b>Equipos:</b> {c['entities']}",
-        f"<b>Dónde:</b> {_sistemas_en_lenguaje_natural(c['sources'])}",
-        f"<b>Causa probable:</b> {c['root_cause']}",
-        f"<b>Recomendación:</b> {c['recommendation']}",
+        f"<b>Equipos:</b> {_fmt.e(c['entities'])}",
+        f"<b>Dónde:</b> {_fmt.e(_sistemas_en_lenguaje_natural(c['sources']))}",
+        f"<b>Causa probable:</b> {_fmt.e(c['root_cause'])}",
+        f"<b>Recomendación:</b> {_fmt.e(c['recommendation'])}",
         f"<i>Basado en {n} evento{'s' if n != 1 else ''} relacionados entre sí</i>",
     ]
     if c.get("ticket_id"):
