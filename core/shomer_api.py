@@ -918,11 +918,20 @@ def run_install_check() -> dict:
              "recibiendo tráfico" if pipe_ok else "sin tráfico — verificar SPAN en el switch")
 
     # 9. NIC espejo sin IP
-    mirror_iface = get_config("base.mirror_interface") or "enp4s0"
-    mirror_ip = _mirror_nic_ip(mirror_iface)
-    mirror_clean = not mirror_ip or "/" not in (mirror_ip or "")
-    _add(f"NIC espejo ({mirror_iface}) sin IP", mirror_clean,
-         "correcto — sin IP" if mirror_clean else f"tiene IP {mirror_ip} — puede causar conflictos de red")
+    # 2 dic 2026 (auditoría de código): caía a "enp4s0" (nombre de una
+    # máquina específica) cuando no había base.mirror_interface configurado
+    # -- este mismo checklist corre durante /verificar en una instalación
+    # NUEVA, justo cuando esa variable todavía puede no estar puesta, y
+    # revisaba una interfaz que no existe en vez de decir honestamente que
+    # falta configurar. Mismo fix ya aplicado en tools.py::get_network_interfaces.
+    mirror_iface = get_config("base.mirror_interface")
+    if not mirror_iface:
+        _add("NIC espejo sin IP", False, "base.mirror_interface sin configurar")
+    else:
+        mirror_ip = _mirror_nic_ip(mirror_iface)
+        mirror_clean = not mirror_ip or "/" not in (mirror_ip or "")
+        _add(f"NIC espejo ({mirror_iface}) sin IP", mirror_clean,
+             "correcto — sin IP" if mirror_clean else f"tiene IP {mirror_ip} — puede causar conflictos de red")
 
     # 10. Internet del servidor
     wan = get_wan_status() or {}
