@@ -90,6 +90,10 @@ MONITOR_LABELS = {
     "watch_internet_hotel":    "Internet del hotel (el de los huéspedes, desde el gateway)",
     "watch_brain":             "Cerebro — correlación de eventos entre sistemas",
     "watch_poller_heartbeat":  "Latido de Guardian (detecta poller congelado)",
+    # 2 dic 2026 (auditoría de código): corre desde el 3 sep (Sesión
+    # pedido Juan Pablo) pero nunca se agregó acá -- faltaba en /monitores
+    # igual que watch_brain/watch_poller_heartbeat antes.
+    "chronic_tickets_reminder": "Recordatorio de pendientes abiertos (10am/8pm)",
 }
 
 MONITOR_GROUPS = [
@@ -122,6 +126,7 @@ MONITOR_GROUPS = [
         # El informe por correo al coordinador: si deja de salir, el coordinador
         # no se entera de nada y nadie lo notaría sin verlo acá.
         "informe_coordinador",
+        "chronic_tickets_reminder",
     ]),
 ]
 

@@ -1173,7 +1173,14 @@ async def chronic_tickets_reminder(bot: Bot) -> None:
                     )
                 _last_ticket_reminder = checkpoint
                 _bot_state_set("last_ticket_reminder", checkpoint)
+            # 2 dic 2026 (auditoría de código): único monitor del archivo que
+            # nunca llamaba _tick() -- quedaba invisible para
+            # get_monitor_status()/panel de salud, así que si empezara a
+            # fallar en cada ciclo nadie se enteraría por el mecanismo
+            # estándar de salud de monitores.
+            _tick("chronic_tickets_reminder")
         except Exception as e:
+            _tick("chronic_tickets_reminder", error=str(e))
             log.debug("chronic_tickets_reminder error: %s", e)
         await asyncio.sleep(60)
 
@@ -2764,9 +2771,18 @@ async def watch_docker(bot: Bot) -> None:
 
     # Vivo = sigue corriendo. No hay más que chequear sin docker.sock --
     # este tick periódico solo confirma que el loop del agente no se colgó.
+    # 2 dic 2026 (auditoría de código): único while True del archivo sin su
+    # propio try/except alrededor del cuerpo -- rompía el patrón exigido en
+    # el resto de monitor.py. Hoy el cuerpo es solo sleep+_tick (bajo riesgo),
+    # pero es justo el monitor que detecta si el bot se reinició -- si una
+    # ampliación futura agregara algo que falle, este heartbeat moriría en
+    # silencio para siempre sin la protección que sí tiene el resto.
     while True:
         await asyncio.sleep(300)
-        _tick("watch_docker")
+        try:
+            _tick("watch_docker")
+        except Exception as e:
+            log.debug("watch_docker tick error: %s", e)
 
 
 # ── Conectividad: interfaces y WAN del servidor ───────────────────────────────
