@@ -162,7 +162,14 @@ def check_ip_hunter(ip: str) -> dict:
     panel', no como amenaza confirmada. No existía ninguna tool para
     consultar el historial real de UNA ip -- el modelo respondió sin datos
     en vez de decir que no tenía forma de verificarlo."""
-    actual = _get(f"/remedies/check_blocked?ip={ip}") or {}
+    # 2 dic 2026 (auditoría de código): llamaba a /remedies/check_blocked,
+    # que nunca existió en el backend (404 -- _get() lo traga y devuelve
+    # None) -- "bloqueada_ahora"/"es_ip_externa" siempre salían null,
+    # exactamente en la tool creada para evitar repetir el incidente del
+    # 17 sep (afirmar "amenaza real" sin verificar). La ruta real es
+    # GET /remedies/is_blocked/{ip} -- los campos "blocked"/"external"
+    # que ya leía esta función coinciden exacto con esa respuesta real.
+    actual = _get(f"/remedies/is_blocked/{ip}") or {}
     historial_completo = _get("/remedies/history?limit=1000") or {}
     coincidencias = [
         h for h in (historial_completo.get("history") or [])

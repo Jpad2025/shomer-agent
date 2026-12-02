@@ -13,7 +13,7 @@ from core import tools
 def test_ip_bloqueada_ahora_y_con_historial():
     with patch("core.shomer_api._get") as mock_get:
         def side_effect(path):
-            if "check_blocked" in path:
+            if "is_blocked" in path:
                 return {"success": True, "ip": "158.51.78.4", "blocked": True, "external": True}
             if "history" in path:
                 return {"history": [
@@ -35,7 +35,7 @@ def test_ip_no_bloqueada_ahora_pero_con_historial_pasado():
     que ya no está activo."""
     with patch("core.shomer_api._get") as mock_get:
         def side_effect(path):
-            if "check_blocked" in path:
+            if "is_blocked" in path:
                 return {"success": True, "ip": "8.8.8.8", "blocked": False, "external": True}
             if "history" in path:
                 return {"history": [
@@ -57,7 +57,7 @@ def test_ip_no_bloqueada_ahora_pero_con_historial_pasado():
 def test_ip_sin_ningun_historial():
     with patch("core.shomer_api._get") as mock_get:
         def side_effect(path):
-            if "check_blocked" in path:
+            if "is_blocked" in path:
                 return {"success": True, "ip": "1.2.3.4", "blocked": False, "external": True}
             if "history" in path:
                 return {"history": []}
