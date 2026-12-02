@@ -50,6 +50,17 @@ MAX_EVENTS_IN_PROMPT = 20
 MAX_ENTITIES_IN_PROMPT = 10
 MAX_LIVE_VERIFY = 5  # llamadas de red reales por ciclo -- acota la duración del ciclo
 BRAIN_SITE_CONTEXT_MAX = 4000
+# 2 dic 2026 (auditoría de código): las fuentes de la Fase 5/6 (topología,
+# incidentes Hunter, auditoría pendiente, errores de puerto) usaban
+# "entities" completo (sin el cap de MAX_ENTITIES_IN_PROMPT) y sus
+# resultados se insertaban en el payload sin ningún slice -- en Ópera,
+# con clusters chicos, nunca se nota. Con una caída masiva real en un
+# hotel con más equipos (30-50 entidades a la vez, justo el escenario que
+# brain.py está diseñado para detectar), el payload podía crecer sin
+# control y dispararse el gasto de tokens de entrada justo en el peor
+# momento, repitiéndose cada BRAIN_INTERVAL_MIN mientras dure el incidente.
+BRAIN_CONTEXT_LIST_MAX = 15
+BRAIN_USER_PROMPT_MAX = 12000
 
 _SEVERITY_RANK = {"critical": 3, "warn": 2, "info": 1}
 
@@ -589,7 +600,8 @@ def _procesar_clusters(
         topologia_confirmada: list[dict] = []
         try:
             from core import shomer_api
-            ips_cluster = [ent["ip"] for ent in entities if ent.get("ip")]
+            # entities_for_context ya está acotado a MAX_ENTITIES_IN_PROMPT
+            ips_cluster = [ent["ip"] for ent in entities_for_context if ent.get("ip")]
             padres = shomer_api.get_topology_parents(ips_cluster)
             por_padre: dict[str, list[str]] = {}
             for ip, info in padres.items():
@@ -613,7 +625,7 @@ def _procesar_clusters(
         errores_puerto: list[dict] = []
         try:
             from core import shomer_api
-            ips_cluster = [ent["ip"] for ent in entities if ent.get("ip")]
+            ips_cluster = [ent["ip"] for ent in entities_for_context if ent.get("ip")]
 
             # ¿Alguna entidad "offline" en realidad solo cambió de IP?
             for ent in entities_for_context:
@@ -631,12 +643,12 @@ def _procesar_clusters(
             incidentes_seguridad = [
                 {"ip": i["ip"], "alerta": i["alert_signature"], "severidad": i["severity"]}
                 for i in shomer_api.get_hunter_incidents(ips_cluster)
-            ]
+            ][:BRAIN_CONTEXT_LIST_MAX]
 
             riesgos_pendientes = [
                 {"ip": f["ip"], "hallazgo": f["title"], "severidad": f["severity"]}
                 for f in shomer_api.get_pending_audit_findings(ips_cluster)
-            ]
+            ][:BRAIN_CONTEXT_LIST_MAX]
 
             # Errores de puerto solo para switches/routers que SÍ están en este
             # cluster, y solo puertos con errores reales (no inflar con puertos sanos).
@@ -648,6 +660,7 @@ def _procesar_clusters(
                     malos = [p for p in sw["ports"] if p["in_errors"] > 0 or p["out_errors"] > 0]
                     if malos:
                         errores_puerto.append({"switch": sw["name"], "puertos_con_error": malos[:5]})
+                errores_puerto = errores_puerto[:BRAIN_CONTEXT_LIST_MAX]
         except Exception as e:
             log.debug("brain: contexto adicional (Fase 6) no disponible: %s", e)
 
@@ -803,7 +816,17 @@ def _procesar_clusters(
             "contexto_del_ciclo_de_inframonitor": contexto_ciclo_infra,
             "eventos_que_shomer_no_aviso": eventos_suprimidos,
         }
-        user_prompt = "Datos reales del incidente:\n" + json.dumps(payload, ensure_ascii=False)
+        _payload_json = json.dumps(payload, ensure_ascii=False)
+        if len(_payload_json) > BRAIN_USER_PROMPT_MAX:
+            # Red de seguridad final -- con los caps de arriba esto no debería
+            # dispararse en operación normal, pero evita un gasto de tokens
+            # desproporcionado si alguna fuente devuelve más de lo esperado.
+            log.warning(
+                "brain: payload de %d caracteres superó BRAIN_USER_PROMPT_MAX, truncado",
+                len(_payload_json),
+            )
+            _payload_json = _payload_json[:BRAIN_USER_PROMPT_MAX]
+        user_prompt = "Datos reales del incidente:\n" + _payload_json
         # Fase 2 (6 sep 2026): conocimiento técnico validado (redes/hardware/
         # marcas reales -- ver conocimiento_general.py) relevante a ESTE grupo
         # de equipos específico, no las 212 entradas completas cada vez.
