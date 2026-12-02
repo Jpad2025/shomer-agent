@@ -144,6 +144,10 @@ def restart_service(unit_key: str) -> tuple[bool, str]:
 
 
 def kill_zombie(port: int) -> tuple[bool, str]:
+    # 2 dic 2026 (auditoría de código): los dos llamadores reales ya castean
+    # a int antes de llamar, pero la función no se defendía por su cuenta --
+    # defensa en profundidad si un futuro llamador no lo hiciera.
+    port = int(port)
     return _ssh_run(f"sudo lsof -ti:{port} | xargs -r sudo kill -9")
 
 

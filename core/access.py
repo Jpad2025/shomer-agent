@@ -35,26 +35,6 @@ def is_authorized(update: Update) -> bool:
     return get_level(update) != "none"
 
 
-def request_dev_auth(user_id: int) -> None:
-    pass
-
-
-def is_pending_auth(user_id: int) -> bool:
-    return False
-
-
-def clear_pending_dev_auth(user_id: int) -> None:
-    pass
-
-
-def verify_dev_password(user_id: int, text: str) -> bool:
-    return False
-
-
-def logout_dev(user_id: int) -> None:
-    pass
-
-
 async def send_developer(bot: Bot, text: str) -> None:
     """Compat: mismo destino que alertas operativas (TELEGRAM_CHAT_ID)."""
     if not _TECNICO_CHAT:

@@ -800,7 +800,10 @@ def execute(name: str, args: dict) -> Any:
                 "services": services if services else {"redis": health.get("redis", "?")},
                 "redis": health.get("redis", "?"),
                 "uptime": data.get("uptime", {}).get("label"),
-                "temp_c": (data.get("temperature") or {}).get("celsius"),
+                # 2 dic 2026 (auditoría de código): /api/system-health no
+                # tiene clave "temperature" -- temp_c siempre salía null,
+                # el dato real de temperatura vive en get_system_status.
+                # Campo eliminado en vez de prometer un dato que nunca llega.
             }
 
         elif name == "get_service_journal":
@@ -1212,29 +1215,6 @@ def execute(name: str, args: dict) -> Any:
                         "mensaje": "El escaneo está tardando más de 8 minutos. Puede estar corriendo en segundo plano. Verificá en el panel Hunter → Riesgos de Red.",
                     }
                 return {"estado": "error", "mensaje": err}
-
-        elif name == "get_incident_history":
-            # Alias legado → misma lógica que consultar_memoria (sin consejo estructurado)
-            from core import shomer_api
-            ip = args.get("ip", "").strip() or None
-            records = shomer_api.get_knowledge(ip=ip, limit=8)
-            if not records:
-                msg = f"No hay incidentes registrados para {ip}." if ip else "No hay incidentes registrados aún."
-                return {"incidentes": [], "mensaje": msg}
-            items = []
-            for r in records:
-                items.append({
-                    "equipo":   r.get("device_name") or r.get("device_ip", ""),
-                    "ip":       r.get("device_ip", ""),
-                    "problema": r.get("problem", ""),
-                    "solucion": r.get("action", ""),
-                    "fecha":    (r.get("created_at") or "")[:10],
-                })
-            return {
-                "incidentes": items,
-                "total":      len(items),
-                "mensaje":    f"Se encontraron {len(items)} incidente(s) previo(s)." + (f" Filtrado por IP {ip}." if ip else ""),
-            }
 
         elif name == "check_ip_hunter":
             import ipaddress

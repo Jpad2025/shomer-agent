@@ -21,19 +21,22 @@ _session_token: Optional[str] = None
 
 
 def _login() -> Optional[str]:
+    # 2 dic 2026 (auditoría de código): el fallback a /auth/token nunca se
+    # alcanzaba -- /auth/login es la única ruta real del backend (prefijo
+    # /auth en auth_api.py), siempre responde primero. Fallback muerto sin
+    # impacto práctico, eliminado por claridad.
     global _session_token
-    for path in ("/auth/login", "/auth/token"):
-        try:
-            r = requests.post(f"{SHOMER_BASE}{path}",
-                              json={"username": SHOMER_USER, "password": SHOMER_PASS},
-                              timeout=5)
-            if r.ok:
-                data = r.json()
-                _session_token = data.get("token") or data.get("access_token")
-                if _session_token:
-                    return _session_token
-        except Exception:
-            pass
+    try:
+        r = requests.post(f"{SHOMER_BASE}/auth/login",
+                          json={"username": SHOMER_USER, "password": SHOMER_PASS},
+                          timeout=5)
+        if r.ok:
+            data = r.json()
+            _session_token = data.get("token") or data.get("access_token")
+            if _session_token:
+                return _session_token
+    except Exception:
+        pass
     return None
 
 

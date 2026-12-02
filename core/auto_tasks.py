@@ -16,7 +16,6 @@ from telegram import Bot
 from core import health
 from core import repair
 from core import shomer_api
-from core import access as acc
 
 log = logging.getLogger("shomer-auto-tasks")
 
@@ -459,9 +458,17 @@ async def _task_006_protector_sample(ctx: Dict[str, Any]) -> TaskRunResult:
     )
 
 
+_PORT_TO_SERVICE_KEY = {8000: "guardian", 8001: "tools", 80: "nginx"}
+
+
 async def _task_008_kill_zombie(ctx: Dict[str, Any]) -> TaskRunResult:
     port = int(ctx.get("port", 8000))
-    service_key = ctx.get("service_key", "guardian" if port == 8000 else "tools")
+    # 2 dic 2026 (auditoría de código): el default anterior ("guardian" si
+    # port==8000, si no "tools") era incorrecto para nginx (puerto 80) --
+    # no se manifestaba porque el único llamador real (monitor.py) siempre
+    # pasa service_key explícito, pero quedaba como trampa si se invocara
+    # sin ese parámetro.
+    service_key = ctx.get("service_key") or _PORT_TO_SERVICE_KEY.get(port, "tools")
     ok, detail = repair.kill_zombie(port)
     await asyncio.sleep(5)
     port_green = health.check_port_free(port)
