@@ -183,16 +183,17 @@ def _save_reply_text(kid: int, nombre: str, meta: dict, *, ip_line: bool = True)
     )
 
 
-def _resolve_device_name(ip: str) -> str:
+async def _resolve_device_name(ip: str) -> str:
     """Nombre legible para knowledge — Guardian, agente o Infra."""
-    for n in shomer_api.get_guardian_nodes() or []:
+    nodes = await asyncio.to_thread(shomer_api.get_guardian_nodes)
+    for n in nodes or []:
         nip = n.get("ip") or n.get("ip_address")
         if nip == ip:
             return n.get("name", ip) or ip
     dev = dm.get_device(ip)
     if dev:
         return dev.get("name", ip) or ip
-    infra = shomer_api.get_infra_device(ip)
+    infra = await asyncio.to_thread(shomer_api.get_infra_device, ip)
     if infra:
         return infra.get("name", ip) or ip
     return ip
@@ -601,7 +602,7 @@ def _tcp_label(tcp_ok, port) -> str:
 
 async def _infra_list_impl(message, ctx) -> None:
     await ctx.bot.send_chat_action(chat_id=message.chat_id, action=ChatAction.TYPING)
-    snap = shomer_api.get_infra_snapshot()
+    snap = await asyncio.to_thread(shomer_api.get_infra_snapshot)
     devices = snap.get("devices") or []
     if not devices:
         await message.reply_text(
@@ -676,7 +677,7 @@ async def _infra_list_impl(message, ctx) -> None:
 
 async def _infra_detail_impl(message, ctx, ip: str) -> None:
     await ctx.bot.send_chat_action(chat_id=message.chat_id, action=ChatAction.TYPING)
-    dev = shomer_api.get_infra_device(ip)
+    dev = await asyncio.to_thread(shomer_api.get_infra_device, ip)
     if not dev:
         await message.reply_text(
             f"❌ <code>{fmt.e(ip)}</code> no está en Infra.\n"
@@ -728,7 +729,7 @@ async def _infra_detail_impl(message, ctx, ip: str) -> None:
         if pr.get("status"):
             lines.append(f"  🖨️ <b>Estado impresora:</b> {fmt.e(pr['status'])}")
 
-    hint = shomer_api.knowledge_hint(ip)
+    hint = await asyncio.to_thread(shomer_api.knowledge_hint, ip)
     if hint:
         lines.append(f"  📋 <b>Antecedente:</b> <i>{fmt.e(hint)}</i>")
 
@@ -741,14 +742,14 @@ async def _infra_detail_impl(message, ctx, ip: str) -> None:
 
 async def _infra_puertos_impl(message, ctx, ip: str) -> None:
     await ctx.bot.send_chat_action(chat_id=message.chat_id, action=ChatAction.TYPING)
-    dev = shomer_api.get_infra_device(ip)
+    dev = await asyncio.to_thread(shomer_api.get_infra_device, ip)
     if not dev:
         await message.reply_text(
             f"❌ <code>{fmt.e(ip)}</code> no está en Infra.", parse_mode=PM,
         )
         return
 
-    result = shomer_api.get_infra_snmp(ip)
+    result = await asyncio.to_thread(shomer_api.get_infra_snmp, ip)
     if not result.get("success"):
         detail = result.get("detail") or "Sin datos SNMP"
         await message.reply_text(
@@ -840,7 +841,7 @@ async def cmd_criticidad(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     ip = ctx.args[0]
-    dev = shomer_api.find_infra_device_by_ip(ip)
+    dev = await asyncio.to_thread(shomer_api.find_infra_device_by_ip, ip)
     if not dev:
         await update.message.reply_text(
             f"❌ No encontré <code>{fmt.e(ip)}</code> en Infra. Verificá con /infra.",
@@ -921,7 +922,7 @@ async def cmd_puertos(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def _alertas_impl(message, ctx, level: str):
     await ctx.bot.send_chat_action(chat_id=message.chat_id, action=ChatAction.TYPING)
 
-    data   = shomer_api.get_hunter_alerts(15)
+    data   = await asyncio.to_thread(shomer_api.get_hunter_alerts, 15)
     # get_hunter_alerts() retorna {"recent_blocks": [...], ...} -- nunca una clave
     # "alerts". El fallback a `data` aquí causaba "unhashable type: slice" al hacer
     # alerts[:15] sobre el dict completo.
@@ -963,7 +964,8 @@ async def _alertas_impl(message, ctx, level: str):
         if ip not in seen_ips and ip != "?":
             seen_ips.append(ip)
 
-    blocked = {item["ip"] for item in (shomer_api.get_blocked_ips() or [])}
+    blocked_list = await asyncio.to_thread(shomer_api.get_blocked_ips)
+    blocked = {item["ip"] for item in (blocked_list or [])}
     buttons = []
     for ip in seen_ips[:5]:
         if ip not in blocked:
@@ -1216,7 +1218,7 @@ async def _resumen_impl(message, level: str):
     from core.groq_helper import explain
     fecha = datetime.now().strftime("%d/%m/%Y")
     hora  = datetime.now().strftime("%H:%M")
-    ctx_data = shomer_api.summary_text()
+    ctx_data = await asyncio.to_thread(shomer_api.summary_text)
     devices  = dm.list_devices()
     if devices:
         online = sum(1 for d in devices if d.get("status") == "online")
@@ -1374,7 +1376,7 @@ async def _diag_impl(message, ctx, level: str, ip: str, *, remediate: bool = Fal
     else:
         lines.append("  ⚪ <b>Guardian:</b> no está en la lista de nodos")
 
-    data = shomer_api.get_node_failures(ip)
+    data = await asyncio.to_thread(shomer_api.get_node_failures, ip)
     if data:
         fails = data.get("failures", 0)
         # 7 sep 2026 (auditoría Guardian): antes decía "reinicia al llegar a
@@ -1382,7 +1384,7 @@ async def _diag_impl(message, ctx, level: str, ip: str, *, remediate: bool = Fal
         # (guardian.fail_threshold) es 3 -- le hacía creer al técnico que
         # faltaba más de lo que realmente faltaba para el reinicio.
         try:
-            threshold = int(shomer_api.get_config("guardian.fail_threshold") or 3)
+            threshold = int(await asyncio.to_thread(shomer_api.get_config, "guardian.fail_threshold") or 3)
         except Exception:
             threshold = 3
         f_i = "✅" if fails == 0 else ("⚠️" if fails < threshold else "🔴")
@@ -1409,7 +1411,7 @@ async def _diag_impl(message, ctx, level: str, ip: str, *, remediate: bool = Fal
             if raw:
                 lines.append(f"  <code>{fmt.e(raw)}</code>")
 
-    if shomer_api.get_maintenance():
+    if await asyncio.to_thread(shomer_api.get_maintenance):
         lines.append("  🔧 <b>Mantenimiento activo</b> — reboots auto pausados")
 
     # Pedido Juan Pablo (3 sep 2026): mostrar el historial de soluciones ya
@@ -1561,7 +1563,7 @@ async def cb_reboot(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     ip = query.data.split(":", 1)[1]
-    nombre = _resolve_device_name(ip)
+    nombre = await _resolve_device_name(ip)
     await query.edit_message_text(
         f"⏳ Enviando orden de reinicio a <b>{fmt.e(nombre)}</b>...", parse_mode=PM
     )
@@ -1569,7 +1571,7 @@ async def cb_reboot(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         query.from_user.id, level, "reboot", ip,
         details="Reinicio manual via bot", reverse_data=None
     )
-    shomer_api.log_technician_action(query.from_user.id, "reboot", ip, nombre)
+    await asyncio.to_thread(shomer_api.log_technician_action, query.from_user.id, "reboot", ip, nombre)
     # asyncio.to_thread (7 sep 2026): ambas llamadas son bloqueantes (HTTP a
     # Guardian hasta 40s) -- sin esto congelaba el bot entero para todos los
     # usuarios mientras un tecnico esperaba SU reinicio manual confirmado.
@@ -1613,7 +1615,8 @@ async def cmd_guardar_conocimiento(update: Update, ctx: ContextTypes.DEFAULT_TYP
     desc = " ".join(args[1:])
     dev  = dm.get_device(ip)
     nombre = dev["name"] if dev else ip
-    meta = shomer_api.save_knowledge(
+    meta = await asyncio.to_thread(
+        shomer_api.save_knowledge,
         ip, nombre,
         problem=desc,
         action=desc,
@@ -1643,11 +1646,12 @@ async def cb_save_knowledge(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             pass
         return
 
-    nombre = _resolve_device_name(ip)
+    nombre = await _resolve_device_name(ip)
     uid = str(query.from_user.id)
 
     if tipo == "r":
-        meta = shomer_api.save_knowledge(
+        meta = await asyncio.to_thread(
+            shomer_api.save_knowledge,
             ip, nombre,
             problem="Equipo sin respuesta / caído",
             action="Reinicio remoto — equipo volvió en línea",
@@ -1658,7 +1662,8 @@ async def cb_save_knowledge(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             parse_mode=PM,
         )
     elif tipo == "p":
-        meta = shomer_api.save_knowledge(
+        meta = await asyncio.to_thread(
+            shomer_api.save_knowledge,
             ip, nombre,
             problem="Falla física / enlace (cable, PoE o alimentación)",
             action="Revisión en sitio — cable, PoE o alimentación; no insistir solo con reboot",
@@ -1671,7 +1676,8 @@ async def cb_save_knowledge(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             parse_mode=PM,
         )
     elif tipo == "u":
-        meta = shomer_api.save_knowledge(
+        meta = await asyncio.to_thread(
+            shomer_api.save_knowledge,
             ip, nombre,
             problem="IP bloqueada por error — tráfico legítimo",
             action="Desbloqueo manual — falso positivo confirmado por técnico",
@@ -2095,8 +2101,8 @@ async def cmd_agregar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     port = int(args[3]) if len(args) > 3 else 22
     # Usar credenciales de servicio globales configuradas en Shomer
-    user = shomer_api.get_config("base.service_user") or "shomer"
-    pwd  = shomer_api.get_config("base.service_password") or ""
+    user = await asyncio.to_thread(shomer_api.get_config, "base.service_user") or "shomer"
+    pwd  = await asyncio.to_thread(shomer_api.get_config, "base.service_password") or ""
 
     dm.add_device(ip, name, user, pwd, vendor, port)
     changelog.log_change(
@@ -2183,7 +2189,7 @@ async def cmd_desbloquear(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             details="Desbloqueo manual via bot",
             reverse_data={"type": "block", "ip": ip},
         )
-        shomer_api.log_technician_action(update.effective_user.id, "unblock", ip)
+        await asyncio.to_thread(shomer_api.log_technician_action, update.effective_user.id, "unblock", ip)
         await update.message.reply_text(
             f"✅ La IP <code>{fmt.e(ip)}</code> fue liberada — ya puede acceder a internet con normalidad.\n\n"
             f"¿Fue un falso positivo? Guardalo para futuras alertas Hunter:",
@@ -2233,7 +2239,7 @@ async def cmd_bloquear(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 # ── /seguro — autobloqueo Hunter ─────────────────────────────────────────────
 
 async def _seguro_set(message, on: bool, user_id: int, level: str):
-    ok, err = shomer_api.set_hunter_autoblock(on)
+    ok, err = await asyncio.to_thread(shomer_api.set_hunter_autoblock, on)
     if ok:
         changelog.log_change(
             user_id, level, "hunter_autoblock", "on" if on else "off",
@@ -2272,7 +2278,7 @@ async def cmd_seguro(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    activo = shomer_api.get_hunter_autoblock()
+    activo = await asyncio.to_thread(shomer_api.get_hunter_autoblock)
     if activo:
         estado = "🛡️ <b>ACTIVO</b> — amenazas externas se bloquean solas"
         boton = fmt.btn("⏸ Desactivar autobloqueo", "seguro:off")
@@ -2280,7 +2286,7 @@ async def cmd_seguro(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         estado = "⏸ <b>Desactivado</b> — solo bloqueo manual"
         boton = fmt.btn("🛡️ Activar autobloqueo", "seguro:on")
 
-    blocked = shomer_api.get_blocked_ips() or []
+    blocked = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
     extra = f"\n🔒 {len(blocked)} IP(s) bloqueada(s) ahora mismo." if blocked else ""
 
     await update.message.reply_text(
@@ -2314,7 +2320,7 @@ async def cmd_liberar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await cmd_desbloquear(update, ctx)
         return
 
-    blocked = shomer_api.get_blocked_ips() or []
+    blocked = await asyncio.to_thread(shomer_api.get_blocked_ips) or []
     if not blocked:
         await update.message.reply_text(
             fmt.alert_card("IPs BLOQUEADAS", ["✅ Ninguna IP bloqueada — todo normal."], "ok"),
@@ -2383,7 +2389,7 @@ async def cb_unblock(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             details="Desbloqueo seguro via bot (/liberar)",
             reverse_data={"type": "block", "ip": ip},
         )
-        shomer_api.log_technician_action(query.from_user.id, "unblock", ip)
+        await asyncio.to_thread(shomer_api.log_technician_action, query.from_user.id, "unblock", ip)
         await query.edit_message_text(
             f"✅ <code>{fmt.e(ip)}</code> liberada — ya puede navegar.\n\n"
             f"¿Fue falso positivo?",
@@ -2431,7 +2437,7 @@ async def cb_block(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             details="Bloqueo manual via bot",
             reverse_data={"type": "unblock", "ip": ip},
         )
-        shomer_api.log_technician_action(query.from_user.id, "block", ip)
+        await asyncio.to_thread(shomer_api.log_technician_action, query.from_user.id, "block", ip)
         await query.edit_message_text(
             f"✅ La IP <code>{fmt.e(ip)}</code> fue bloqueada.\n"
             f"Para liberarla: /hunter_desbloquear {fmt.e(ip)}\n\n"
@@ -2907,8 +2913,8 @@ async def cb_instalar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 # ── /mantenimiento ────────────────────────────────────────────────────────────
 
 async def _mantenimiento_set(message, on: bool, user_id=None, level: str = ""):
-    estado_anterior = shomer_api.get_maintenance()
-    ok = shomer_api.set_maintenance(on)
+    estado_anterior = await asyncio.to_thread(shomer_api.get_maintenance)
+    ok = await asyncio.to_thread(shomer_api.set_maintenance, on)
     if ok:
         if user_id is not None:
             changelog.log_change(
@@ -2945,7 +2951,7 @@ async def cmd_mantenimiento(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             user_id=update.effective_user.id, level=level,
         )
         return
-    activo = shomer_api.get_maintenance()
+    activo = await asyncio.to_thread(shomer_api.get_maintenance)
     estado = "🔧 <b>ACTIVO</b> — reboots automáticos pausados" if activo else "✅ <b>Inactivo</b> — reboots normales"
     boton  = fmt.btn("✅ Desactivar mantenimiento", "maint:off") if activo \
              else fmt.btn("🔧 Activar mantenimiento", "maint:on")
@@ -3008,7 +3014,7 @@ async def cb_ver_ip(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not level:
         return
     ip = query.data.split(":", 1)[1]
-    if shomer_api.find_infra_device_by_ip(ip):
+    if await asyncio.to_thread(shomer_api.find_infra_device_by_ip, ip):
         await _infra_detail_impl(query.message, ctx, ip)
     else:
         await _diag_impl(query.message, ctx, level, ip)
@@ -3063,7 +3069,8 @@ async def cb_ack_incident(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
         try:
-            shomer_api.log_technician_action(
+            await asyncio.to_thread(
+                shomer_api.log_technician_action,
                 update.effective_user.id if update.effective_user else "?",
                 f"ack_incident:{kind}", ip, info["name"],
             )
@@ -3115,7 +3122,8 @@ async def cmd_silenciar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "salvo que siga fallando después de ese tiempo."
         )
         try:
-            shomer_api.log_technician_action(
+            await asyncio.to_thread(
+                shomer_api.log_technician_action,
                 update.effective_user.id if update.effective_user else "?",
                 "ack_incident:custom", ip, info["name"],
             )
@@ -3158,7 +3166,7 @@ async def cb_repair(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("⏳ Reiniciando el sistema de detección de amenazas...")
         ok, out = repair.restart_suricata()
         await asyncio.sleep(4)
-        pipeline = shomer_api.get_pipeline_health()
+        pipeline = await asyncio.to_thread(shomer_api.get_pipeline_health)
         pipeline_ok = (pipeline or {}).get("overall_ok")
         changelog.log_change(query.from_user.id, level, "restart_suricata", "suricata", out[:80])
         if ok and pipeline_ok:
@@ -3181,7 +3189,7 @@ async def cb_repair(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         label   = rule["label"] if rule else rule_id
         await query.edit_message_text(f"⏳ Ejecutando limpieza: {fmt.e(label)}...", parse_mode=PM)
         ok, out = repair.run_cleanup_rule(rule_id)
-        disk    = shomer_api.get_disk_usage()
+        disk    = await asyncio.to_thread(shomer_api.get_disk_usage)
         free    = disk.get("free_gb", "?") if disk and disk.get("ok") else "?"
         changelog.log_change(query.from_user.id, level, "disk_cleanup", rule_id, out[:80])
         if ok:
@@ -3223,7 +3231,7 @@ async def cmd_verificar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not level:
         return
     await _typing(update, ctx)
-    check    = shomer_api.run_install_check()
+    check    = await asyncio.to_thread(shomer_api.run_install_check)
     results  = check["results"]
     ok_count = check["ok"]
     total    = check["total"]
@@ -3287,7 +3295,8 @@ async def msg_natural(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
             tid = pk["task_id"]
             sid = agente_skills.record_task_feedback(tid, worked=True, notes=text)
-            meta = shomer_api.save_knowledge(
+            meta = await asyncio.to_thread(
+                shomer_api.save_knowledge,
                 "", pk.get("nombre", tid),
                 problem=text,
                 action=text,
@@ -3301,7 +3310,8 @@ async def msg_natural(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 parse_mode=PM,
             )
         else:
-            meta = shomer_api.save_knowledge(
+            meta = await asyncio.to_thread(
+                shomer_api.save_knowledge,
                 pk["ip"], pk["nombre"],
                 problem=text,
                 action=text,
