@@ -450,6 +450,20 @@ async def _diagnostico_degradando(bot: Bot, ip: str) -> None:
         loop = asyncio.get_event_loop()
 
         def _ask_openai():
+            # 2 dic 2026 (auditoría de código): esta llamada construía su
+            # propia conexión a OpenAI sin pasar por memory.check_openai_caps()
+            # ni registrar el gasto con record_tokens() -- el único monitor
+            # de fondo con un camino de OpenAI completamente fuera del
+            # control de presupuesto central, justo el tipo de hueco que
+            # causó el incidente real de "bot mudo 30 min" (18 sep 2026) en
+            # otro camino ya cerrado. "ia_diagnostico" como user_id propio
+            # para no mezclar su consumo con el de un técnico real.
+            from core import memory as _mem
+            allowed, reason = _mem.check_openai_caps("ia_diagnostico")
+            if not allowed:
+                log.info("diagnostico_degradando: cap OpenAI alcanzado (%s) — Groq", reason)
+                from core import groq_helper as _gh2
+                return _gh2.explain(prompt, context=ctx, level="tecnico")
             try:
                 from core import openai_helper as _oai
                 client = _oai._get_client()
@@ -466,6 +480,14 @@ async def _diagnostico_degradando(bot: Bot, ip: str) -> None:
                     max_tokens=250,
                     temperature=0.3,
                 )
+                usage = getattr(resp, "usage", None)
+                if usage:
+                    tokens = int(getattr(usage, "total_tokens", 0) or 0)
+                    if tokens > 0:
+                        _mem.record_tokens(
+                            tokens, model=model, endpoint="ia_diagnostico",
+                            provider="openai", user_id="ia_diagnostico",
+                        )
                 return (resp.choices[0].message.content or "").strip()
             except Exception as e:
                 from core import groq_helper as _gh2
