@@ -58,10 +58,19 @@ Hunter bloqueo vía iptables Linux/OpenWrt SSH, BD system_state network_monitor.
 
 
 def technician_only_mode() -> bool:
-    """Mismo criterio que core.access."""
-    return os.environ.get("AGENT_TECHNICIAN_ONLY", "1").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
+    """Delega a core.access -- fuente única.
+
+    2 dic 2026 (auditoría de código): esta función tenía su propia
+    implementación leyendo AGENT_TECHNICIAN_ONLY del entorno, divergente
+    de access.technician_only_mode() (hardcodeado a True, "siempre un
+    solo perfil operativo"). El comentario original decía "mismo criterio
+    que core.access" sin estarlo -- dos controles separados sobre lo
+    mismo, en archivos distintos. Hoy ambos coinciden en el resultado por
+    casualidad (ninguno de los dos permite reactivar "developer"), no por
+    diseño. Delegar acá elimina la divergencia de raíz.
+    """
+    from core import access as _access
+    return _access.technician_only_mode()
 
 
 # ── Prompts sistema ───────────────────────────────────────────────────────────

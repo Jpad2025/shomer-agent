@@ -10,6 +10,7 @@ Flujo:
 import os
 import hashlib
 import logging
+import re
 import requests
 from datetime import datetime
 from pathlib import Path
@@ -108,11 +109,26 @@ def list_backups() -> list[dict]:
     return result
 
 
+_BACKUP_NAME_RE = re.compile(r"^shomer_backup_\d{8}_\d{6}\.tar\.gz$")
+
+
 def restore_backup(backup_name: str) -> tuple[bool, str]:
     """
     Restaura un backup (solo developer).
     Para shomer-guardian y shomer-tools, extrae el tarball sobre /, reinicia.
+
+    2 dic 2026 (auditoría de código): backup_name se interpolaba directo
+    en comandos sudo sobre el host (test -f / tar -xzf) sin ninguna
+    validación -- código sin llamador hoy (confirmado), pero es la
+    función "natural" para conectar un futuro /restaurar, y con
+    "sudo tar -xzf ... -C /" sobre el host, un backup_name sin sanear es
+    la ruta más directa a RCE con privilegios root si se activa sin
+    blindarla primero. Se exige que coincida exacto con el patrón real
+    que genera create_backup() (ver list_backups()), igual que ya hace
+    _mikrotik_*/_routeros_* en network_monitor con ipaddress.ip_address().
     """
+    if not _BACKUP_NAME_RE.match(backup_name):
+        return False, f"Nombre de backup inválido: {backup_name!r}"
     backup_path = f"{BACKUP_DIR_HOST}/{backup_name}"
 
     ok, out = _ssh_run(f"sudo test -f {backup_path} && echo EXISTS")
