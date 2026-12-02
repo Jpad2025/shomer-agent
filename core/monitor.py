@@ -1629,7 +1629,12 @@ async def watch_disk(bot: Bot) -> None:
 
 # ── TASK-005: truncar logs Shomer grandes (03:00 diario) ─────────────────────
 
-_last_log_truncate_day: Optional[object] = None
+#  2 dic 2026 (auditoría de código): igual que daily_summary/evening_summary/
+#  chronic_tickets_reminder (ya corregido antes), esta marca vivía solo en
+#  memoria -- un reinicio del bot justo dentro de la ventana 03:00-03:05
+#  hacía que TASK-005 corriera dos veces ese mismo día. Persistido en
+#  knowledge.db como los otros tres.
+_last_log_truncate_day: Optional[str] = _bot_state_get("last_log_truncate_day")
 
 
 async def watch_log_truncate(bot: Bot) -> None:
@@ -1643,10 +1648,11 @@ async def watch_log_truncate(bot: Bot) -> None:
             if (
                 now.hour == 3
                 and now.minute < 5
-                and _last_log_truncate_day != now.date()
+                and _last_log_truncate_day != now.date().isoformat()
                 and auto_tasks.get_task_mode("TASK-005") != "off"
             ):
-                _last_log_truncate_day = now.date()
+                _last_log_truncate_day = now.date().isoformat()
+                _bot_state_set("last_log_truncate_day", _last_log_truncate_day)
                 await auto_tasks.maybe_run("TASK-005", bot, {}, _send, _send_critical)
             _tick("watch_log_truncate")
         except Exception as e:
@@ -1657,7 +1663,11 @@ async def watch_log_truncate(bot: Bot) -> None:
 
 # ── Protector: auditoría muestral semanal (TASK-006) ─────────────────────────
 
-_last_protector_sample_week: Optional[int] = None
+#  2 dic 2026 (auditoría de código): mismo patrón que watch_log_truncate --
+#  persistido para que un reinicio dentro de la ventana no dispare TASK-006
+#  dos veces la misma semana. Año-semana ISO como string, igual criterio
+#  que daily_summary con la fecha.
+_last_protector_sample_week: Optional[str] = _bot_state_get("last_protector_sample_week")
 
 
 async def watch_protector_sample(bot: Bot) -> None:
@@ -1668,14 +1678,16 @@ async def watch_protector_sample(bot: Bot) -> None:
     while True:
         try:
             now = datetime.now()
+            semana = f"{now.isocalendar()[0]}-{now.isocalendar()[1]}"
             if (
                 now.weekday() == 6
                 and now.hour == 8
                 and now.minute < 5
-                and _last_protector_sample_week != now.isocalendar()[:2]
+                and _last_protector_sample_week != semana
                 and auto_tasks.get_task_mode("TASK-006") != "off"
             ):
-                _last_protector_sample_week = now.isocalendar()[:2]
+                _last_protector_sample_week = semana
+                _bot_state_set("last_protector_sample_week", semana)
                 await auto_tasks.maybe_run("TASK-006", bot, {}, _send, _send_critical)
             _tick("watch_protector_sample")
         except Exception as e:
@@ -2260,20 +2272,32 @@ async def watch_guardian_nodes(bot: Bot) -> None:
 
 # ── Arrancar todos los monitores ─────────────────────────────────────────────
 
+_last_preventive_reboot_day: Optional[str] = _bot_state_get("last_preventive_reboot_day")
+
+
 async def preventive_reboot(bot: Bot) -> None:
     """
     Cada día a las 03:00 (Bogotá) revisa APs con uptime > 30 días.
     Reinicia en silencio si OK; solo Telegram si el reinicio falla.
     Aplica solo a equipos sin 'no_reboot: true'.
     """
+    # 2 dic 2026 (auditoría de código): _last_day vivía como variable LOCAL
+    # de la función (ni siquiera módulo, mucho menos persistido) -- un
+    # reinicio del bot dentro de la ventana 03:00-03:02 hacía que este
+    # monitor REINICIARA FÍSICAMENTE de nuevo equipos que ya había
+    # reiniciado esa misma madrugada. Es el más serio de los 4 con este
+    # mismo patrón (los otros 3 solo repiten un aviso/backup, este repite
+    # una acción física sobre hardware del cliente).
+    global _last_preventive_reboot_day
     await asyncio.sleep(60)
-    _last_day: Optional[int] = None
 
     while True:
         try:
             now = datetime.now()
-            if now.hour == 3 and now.minute < 2 and _last_day != now.day:
-                _last_day = now.day
+            hoy = now.date().isoformat()
+            if now.hour == 3 and now.minute < 2 and _last_preventive_reboot_day != hoy:
+                _last_preventive_reboot_day = hoy
+                _bot_state_set("last_preventive_reboot_day", hoy)
                 devices = dm.list_devices()
                 for dev in devices:
                     if dev.get("no_reboot"):
@@ -2282,13 +2306,28 @@ async def preventive_reboot(bot: Bot) -> None:
                     if not info.get("ok"):
                         continue
                     uptime_str = info.get("data", {}).get("uptime", "")
-                    # Detectar uptime > 30 días en texto (ej. "45d 3h 20m")
+                    # 2 dic 2026 (auditoría de código): el parseo anterior
+                    # ("45d 3h 20m".split("d")[0]...) asumía formato Linux/
+                    # Ubiquiti con espacios -- el uptime nativo de MikroTik
+                    # RouterOS a partir de ~1 semana usa notación SIN espacios
+                    # y con semanas, ej. "4w3d12:14:35". ("4w3d12:14:35"
+                    # .split("d")[0] -> "4w3" -> int() lanza ValueError,
+                    # atrapado por el except -> dias quedaba en 0 SIEMPRE
+                    # para MikroTik con más de ~1 semana de actividad --
+                    # el reinicio preventivo nunca se disparaba para ese
+                    # fabricante, en silencio, sin ninguna alerta.
+                    # Regex por unidad (semanas/días) sirve para ambos
+                    # formatos sin importar separadores.
                     dias = 0
-                    if "d" in uptime_str:
-                        try:
-                            dias = int(uptime_str.split("d")[0].strip().split()[-1])
-                        except Exception:
-                            pass
+                    try:
+                        m_w = re.search(r"(\d+)\s*w", uptime_str)
+                        m_d = re.search(r"(\d+)\s*d", uptime_str)
+                        if m_w:
+                            dias += int(m_w.group(1)) * 7
+                        if m_d:
+                            dias += int(m_d.group(1))
+                    except Exception:
+                        pass
                     if dias >= 30:
                         result = await asyncio.to_thread(dm.reboot_device, dev["ip"])
                         ok_r = result.get("ok")
@@ -2316,7 +2355,10 @@ async def preventive_reboot(bot: Bot) -> None:
 
 # ── 11. Backup semanal automático ─────────────────────────────────────────────
 
-_last_weekly_backup_week: Optional[int] = None
+#  2 dic 2026 (auditoría de código): igual que los otros 3 -- persistido
+#  para evitar un backup semanal duplicado si el bot se reinicia dentro
+#  de la ventana 02:00-02:05.
+_last_weekly_backup_week: Optional[str] = _bot_state_get("last_weekly_backup_week")
 
 
 async def weekly_backup(bot: Bot) -> None:
@@ -2331,10 +2373,12 @@ async def weekly_backup(bot: Bot) -> None:
     while True:
         try:
             now = datetime.now()
+            semana = f"{now.isocalendar()[0]}-{now.isocalendar()[1]}"
             # Domingo = 6, entre 02:00 y 02:05
             if (now.weekday() == 6 and now.hour == 2 and now.minute < 5
-                    and _last_weekly_backup_week != now.isocalendar()[:2]):
-                _last_weekly_backup_week = now.isocalendar()[:2]
+                    and _last_weekly_backup_week != semana):
+                _last_weekly_backup_week = semana
+                _bot_state_set("last_weekly_backup_week", semana)
                 ok, msg, size_mb = backup_manager.create_backup()
                 if ok:
                     log.info("Backup semanal OK: %s — sin Telegram", msg)
